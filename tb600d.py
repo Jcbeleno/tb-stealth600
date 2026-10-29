@@ -46,6 +46,19 @@ def headset_sink(names):
     return next((n for n in names if "Turtle_Beach" in n and "Stealth_600" in n), None)
 
 
+def rehome(hw):
+    """Streams that landed on the hardware sink while TB Game was gone (daemon/DSP restart, transmitter
+    re-enumeration) go back to TB Game: there they skip the DSP at 100% volume. Browsers pin such a stream
+    (node.dont-reconnect), which pactl move refuses, so the target goes through PipeWire metadata."""
+    idx = next((line.split("\t")[0] for line in pactl("list", "short", "sinks").splitlines() if f"\t{hw}\t" in line), None)
+    for s in json.loads(pactl("-f", "json", "list", "sink-inputs") or "[]"):
+        p = s.get("properties", {})
+        if str(s.get("sink")) == idx and not p.get("node.name", "").startswith("tb600_") and "object.id" in p:
+            print(f"moving {p.get('node.name')} back to TB Game", flush=True)
+            subprocess.run(["pw-metadata", str(p["object.id"]), "target.object", "tb600_game"],
+                           capture_output=True, timeout=dsp.PW_TIMEOUT)
+
+
 def default_sink():
     return pactl("get-default-sink").strip()
 
@@ -164,7 +177,7 @@ def main():
     link = True  # assumed until a 0x2CB1 indication says otherwise
     shown_bat = None
     dsp_preset = None
-    init_vol, apply_t, muted = False, 0, 0
+    init_vol, apply_t, muted, rehome_due = False, 0, 0, False
     eq_check = {}
     running = True
     notified = set()
@@ -201,6 +214,10 @@ def main():
                 if cfg["route_default"] and sink and default_sink() not in ("tb600_game",):
                     prev_default = prev_default or default_sink()
                     pactl("set-default-sink", "tb600_game")
+                if rehome_due and sink and "tb600_game" in names:
+                    if cfg["route_default"]:
+                        rehome(sink)
+                    rehome_due = False
             if not sink:
                 raise TBError("headset sink not present")
             want_preset = cfg["surround_preset"] if cfg["surround"] else None  # 3D off: graph without convolvers
@@ -209,7 +226,7 @@ def main():
                     if p and p.poll() is None:
                         p.terminate()
                 proc, base = None, dsp.start_sinks(sink)
-                init_vol = True
+                init_vol = rehome_due = True
             if proc and proc.poll() is None and want_preset != dsp_preset:
                 # 3D speaker angles live in the convolvers: rebuild the game DSP (~1 s gap). TB Game stays, so
                 # players keep their stream; the ramp avoids a click where the old graph is cut off
@@ -236,11 +253,14 @@ def main():
                 h = Headset()
                 obs_t = 0
             if time.time() - obs_t > OBSERVE_EVERY:  # also right after connect and after every headset link-up
+                groups = {g: h.read(g, observe=0, token=token(g)) for g in h.groups() if g not in SKIP}
                 # Swarm writes Swm.500=1 on connect / 0 on exit: "host app present". Without it the wheel's
                 # game/chat mix is never reported in Swm.510. It lives in headset RAM (see RAM_KEYS): lost when
-                # the headset powers off
-                h.write_raw("500", "1")
-                groups = {g: h.read(g, observe=0, token=token(g)) for g in h.groups() if g not in SKIP}
+                # the headset powers off. Every write plays the "connected" tone, so only when it is not set.
+                # While it is set the headset also announces "Bluetooth disconnected" on 2.4 GHz link loss (firmware)
+                if groups.get("Swm", {}).get("500") != "1":
+                    h.write_raw("500", "1")
+                    groups.setdefault("Swm", {})["500"] = "1"
                 for k, v in load_ram().items():
                     if k in groups.get(RAM_KEYS[k], {}) and groups[RAM_KEYS[k]][k] != v:
                         h.write_raw(k, v)

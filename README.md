@@ -33,6 +33,9 @@ Requires GTK ≥ 4.12 and libadwaita ≥ 1.5. The 3D surround uses HRIRs from SA
 
 Firmware updates are not implemented.
 
+Known difference from Swarm II: on QuickSwitch to Bluetooth the transmitter LED stays red instead of turning blue.
+The headset only reports the source (`GSI.290`); the command Swarm sends to the transmitter for it is not known yet.
+
 ## Disclaimer
 
 Unofficial project, not affiliated with or endorsed by Turtle Beach Corporation. "Turtle Beach", "Stealth", "Swarm"

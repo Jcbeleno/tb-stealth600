@@ -10,7 +10,7 @@ Protocol reverse-engineered from Swarm II (Turtlebeach.Mosit.dll, STEALTH_600.dl
       GET <key>           -> value (Swarm uses Observe)
       PUT set_kvp {"0x<key>":"<value>"}
 """
-import fcntl, glob, json, os, random, struct, sys, time
+import errno, fcntl, glob, json, os, random, struct, sys, time
 
 VID, PID = 0x10F5, 0x224C
 RACE_COAP = 0x9902
@@ -68,7 +68,10 @@ class Dev:
             rep += bytes(1 + REPORT_LEN - len(rep))
             if self.v:
                 print(">>", rep[:3 + len(chunk)].hex(" "), file=sys.stderr)
-            os.write(self.fd, rep)
+            try:
+                os.write(self.fd, rep)
+            except OSError as e:  # transmitter re-enumerated (mode switch, reboot, replug): this node is dead
+                raise TBError(f"transmitter gone ({e.strerror})")
 
     def _read(self, timeout):
         # Swarm polls with HidD_GetInputReport (control GET_REPORT), not interrupt IN -> HIDIOCGINPUT
@@ -78,7 +81,9 @@ class Dev:
             buf[0] = 0x07
             try:
                 fcntl.ioctl(self.fd, HIDIOCGINPUT(len(buf)), buf)
-            except OSError:
+            except OSError as e:
+                if e.errno == errno.ENODEV:  # unplugged/re-enumerated: without this a listener waits on a dead node
+                    raise TBError("transmitter gone")
                 buf[1] = 0
             if buf[1]:
                 break
