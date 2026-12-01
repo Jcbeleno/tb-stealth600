@@ -5,7 +5,7 @@ Look follows Swarm II: palette and font come from its stylesheets (#12151A backg
 #4DFCE4 accent, Noto Sans, uppercase titles), side navigation with the headset picture, cards per section
 and an EQ curve with the preset list beside it.
 """
-import json, math, os, queue, sys, threading, time
+import json, math, os, queue, subprocess, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import gi
 gi.require_version("Gtk", "4.0")
@@ -875,7 +875,17 @@ class Window(Adw.ApplicationWindow):
         except (OSError, ValueError, KeyError):
             pass
         if not self.in_flight and time.time() - getattr(self, "_direct_t", 0) > 3:  # no daemon: poll gently
-            self.in_flight, self._direct_t = True, time.time()
+            self._direct_t = time.time()
+            try:  # stale state but the service is up: it is (re)starting, its state.json is seconds away
+                starting = subprocess.run(["systemctl", "--user", "is-active", "--quiet", "tb600d"],
+                                          timeout=1).returncode == 0
+            except (OSError, subprocess.TimeoutExpired):
+                starting = False
+            if starting:
+                self._last_sig = None  # redraw "activo" even if the settings did not change meanwhile
+                self.info_rows["daemon"].set_subtitle("iniciando…")
+                return True
+            self.in_flight = True
             self.worker.do(lambda h: {"snap": h.snapshot(), "game": h.eq("game"), "mic": h.eq("mic"),
                                       "info": self.info_cache(h),
                                       "custom": {w: h.custom_presets(w) for w in ("game", "mic")}}, self.apply_state)

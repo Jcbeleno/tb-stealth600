@@ -32,9 +32,28 @@ def load_config():
         return dict(DEFAULTS)
 
 
+PW_RESTART_AFTER = 30  # s of pactl timeouts in a row before restarting the PipeWire stack
+PW_RESTART_GAP = 120  # s; at most one restart per window, in case restarting does not help
+pw_stall, pw_restart_t = 0, 0
+
+
 def pactl(*args):
-    # a wedged PipeWire/pipewire-pulse hangs pactl forever: never let it freeze the headset loop
-    return subprocess.run(["pactl", *args], capture_output=True, text=True, timeout=dsp.PW_TIMEOUT).stdout
+    # a wedged PipeWire/pipewire-pulse hangs pactl forever: never let it freeze the headset loop.
+    # It stays wedged after the transmitter drops off USB mid-stream: restart it after a while.
+    global pw_stall, pw_restart_t
+    try:
+        out = subprocess.run(["pactl", *args], capture_output=True, text=True, timeout=dsp.PW_TIMEOUT).stdout
+    except subprocess.TimeoutExpired:
+        now = time.time()
+        pw_stall = pw_stall or now
+        if now - pw_stall > PW_RESTART_AFTER and now - pw_restart_t > PW_RESTART_GAP:
+            print(f"PipeWire stuck {now - pw_stall:.0f} s: restarting it", flush=True)
+            pw_restart_t, pw_stall = now, 0
+            subprocess.Popen(["systemctl", "--user", "restart", "pipewire", "pipewire-pulse", "wireplumber"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        raise
+    pw_stall = 0
+    return out
 
 
 def sinks():
