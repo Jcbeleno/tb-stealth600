@@ -33,8 +33,8 @@ Requires GTK ≥ 4.12 and libadwaita ≥ 1.5. The 3D surround uses HRIRs from SA
 
 Firmware updates are not implemented.
 
-Known difference from Swarm II: on QuickSwitch to Bluetooth the transmitter LED stays red instead of turning blue.
-The headset only reports the source (`GSI.290`); the command Swarm sends to the transmitter for it is not known yet.
+QuickSwitch: the transmitter LED turns green on PC (2.4 GHz) and blue on Bluetooth. The firmware does this on its own
+(only `GSI.290` changes, 1 = PC / 0 = Bluetooth; no host command, independent of `Swm.500`).
 
 ## Disclaimer
 
