@@ -3,12 +3,18 @@
 # After power-up the transmitter enumerates high-speed, where its audio interfaces never answer
 # (-110); once its HID interface is up, the first audio request makes it reboot into full-speed,
 # where everything works (HID alone does not: it stays high-speed). The kernel probes audio first,
-# so the reboot only came ~85 s later. While armed (from the transmitter's bootloader appearing until
-# it is back at full speed, 20 s at most) new interfaces on that bus are held back and bound here:
-# HID first, then audio.
-#   arm <bootloader devpath> | iface <interface devpath> | disarm <busnum>
+# so the reboot only came ~85 s later. A bus is armed (new interfaces held back and bound here) as
+# soon as the transmitter, or its bootloader, shows up or leaves it, and stays armed: a time window
+# missed every replug after a long unplug, and the bootloader's own event often reaches udev late.
+# Other devices on an armed bus are bound right away. On the high-speed instance only HID is bound,
+# then the reboot is triggered from usbfs with a 200 ms timeout: letting snd-usb-audio do it left
+# its probe stuck ~5 s on the vanished device, holding up the full-speed enumeration.
+#   arm <busnum> | iface <interface devpath> | disarm <busnum>
 set -u
 S=/sys/bus/usb
+LOG=/run/tb600-usbfix.log
+
+log() { echo "$(date +%s.%N) $*" >> $LOG; }
 
 bind_dev() {  # authorize all held-back interfaces of a device first, so drivers can claim siblings, then probe
   for i in "$1"/*:*; do [ "$(cat "$i/authorized")" = 0 ] && echo 1 > "$i/authorized"; done
@@ -22,25 +28,69 @@ disarm() {
   done
 }
 
+trigger() {  # first audio request, raw over usbfs (no driver, short timeout); exit 0 once the device is gone
+  python3 -I - "$1" <<'EOF'
+import ctypes, fcntl, os, struct, sys, time
+d = sys.argv[1]
+node = "/dev/bus/usb/%03d/%03d" % (int(open(d + "/busnum").read()), int(open(d + "/devnum").read()))
+fd = os.open(node, os.O_RDWR)
+USBDEVFS_CONTROL = 0xC0185500  # _IOWR('U', 0, struct usbdevfs_ctrltransfer), 24 bytes on 64-bit
+def ctrl(rtype, req, val, idx, data=b""):
+    buf = ctypes.create_string_buffer(data, max(len(data), 1))
+    arg = struct.pack("BBHHHIP", rtype, req, val, idx, len(data), 200, ctypes.addressof(buf))
+    try:
+        fcntl.ioctl(fd, USBDEVFS_CONTROL, arg)
+        return "ok"
+    except OSError as e:
+        return e.strerror
+def gone():
+    for _ in range(2):
+        time.sleep(0.05)
+        if not os.path.exists(d + "/speed"):
+            return True
+fq = (48000).to_bytes(3, "little")
+print("SET_INTERFACE 1/2", ctrl(0x01, 0x0B, 2, 1), flush=True)  # this one reboots it (24-bit playback)
+if gone():
+    sys.exit(0)
+for i, ep, alts in ((1, 0x01, (1, 2)), (2, 0x81, (1,))):  # snd-usb-audio's parse order (stream.c)
+    for alt in alts:
+        for name, args in (("SET_INTERFACE %d/0" % i, (0x01, 0x0B, 0, i)),
+                           ("SET_CUR freq ep%#x" % ep, (0x22, 0x01, 0x0100, ep, fq)),
+                           ("GET_CUR freq ep%#x" % ep, (0xA2, 0x81, 0x0100, ep, bytes(3))),
+                           ("SET_INTERFACE %d/%d" % (i, alt), (0x01, 0x0B, alt, i))):
+            print(name, ctrl(*args), flush=True)
+            if gone():
+                sys.exit(0)
+sys.exit(1)
+EOF
+}
+
 case $1 in
 arm)
-  bus=$(cat "/sys$2/busnum")
-  echo 0 > $S/devices/usb$bus/interface_authorized_default
-  systemd-run --no-block --collect --on-active=20 --timer-property=AccuracySec=100ms "$0" disarm "$bus" ;;
+  bus=$(expr "$2" + 0)  # BUSNUM is zero-padded ("001")
+  echo 0 > $S/devices/usb$bus/interface_authorized_default ;;
 disarm)
   disarm "$2" ;;
 iface)
   i=/sys$2; d=${i%/*}
-  if [ "$(cat "$d/idVendor"):$(cat "$d/idProduct")" = 10f5:224c ]; then
-    if [ "$(cat "$d/speed")" = 480 ]; then
-      if [ "${i##*.}" = 3 ]; then
-        echo 1 > "$i/authorized" && echo "${i##*/}" > $S/drivers_probe
-        disarm "$(cat "$d/busnum")"  # HID is up: the first audio request now makes it reboot into full-speed
+  if [ "$(cat "$d/idVendor"):$(cat "$d/idProduct")" = 10f5:224c ] && [ "$(cat "$d/speed")" = 480 ]; then
+    if [ "${i##*.}" = 3 ]; then
+      echo 1 > "$i/authorized" && echo "${i##*/}" > $S/drivers_probe
+      log "high-speed ${d##*/}: HID up"
+      for n in 1 2; do echo 1 > "$d/${d##*/}:1.$n/authorized"; done  # streaming: no driver matches them alone
+      if [ -e /run/tb600-usbfix.legacy ]; then  # A/B test: let snd-usb-audio trigger it, as before
+        log "legacy: binding audio"
+        bind_dev "$d"
+      elif out=$(trigger "$d" 2>&1); then
+        log "reboot triggered: $out"
+      else
+        log "trigger failed ($out): binding audio"
+        bind_dev "$d"
       fi
-    else
-      disarm "$(cat "$d/busnum")"
     fi
   else
     bind_dev "$d"
+    [ "${d##*/}:1.3" = "${i##*/}" ] && [ "$(cat "$d/idVendor")" = 10f5 ] && log "${d##*/} speed $(cat "$d/speed"): bound"
   fi ;;
 esac
+exit 0  # a failed test above is not an error for udev

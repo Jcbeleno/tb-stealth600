@@ -23,7 +23,12 @@ if [ "${1:-}" = "--uninstall" ]; then
   rm -f "$UNIT" "$DESKTOP" "$BIN/tbctl" "$BIN/tb600d" "$BIN/tb600-gui"
   systemctl --user daemon-reload
   [ -f "$RULE" ] && sudo_ rm -f "$RULE" && sudo_ udevadm control --reload
-  [ -f "$USBFIX" ] && sudo_ rm -rf "$(dirname "$USBFIX")"
+  if [ -f "$USBFIX" ]; then  # buses stay armed (interfaces held back) until disarmed
+    for f in /sys/bus/usb/devices/usb*/interface_authorized_default; do
+      b=${f%/*}; sudo_ "$USBFIX" disarm "$(cat "$b/busnum")"
+    done
+    sudo_ rm -rf "$(dirname "$USBFIX")"
+  fi
   rm -rf "$APP"
   say "Desinstalado. Los ajustes siguen en ~/.config/tb600 y en el propio headset."
   exit 0

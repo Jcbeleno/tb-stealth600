@@ -1,7 +1,8 @@
 # Turtle Beach Stealth 600 Gen 3 PC transmitter: give the logged-in user access to hidraw
 KERNEL=="hidraw*", ATTRS{idVendor}=="10f5", ATTRS{idProduct}=="224c", TAG+="uaccess"
 
-# Transmitter power-up: its bootloader (0e8d:0003) shows first; hold back interface drivers on that
-# bus so the high-speed instance does not hang ~85 s on audio probing (see tb600-usbfix)
-ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0e8d", ATTR{idProduct}=="0003", RUN+="/usr/local/lib/tb-stealth600/usbfix arm %p"
+# Fast transmitter (re)connect (see tb600-usbfix): arm its bus whenever the transmitter (also at boot,
+# via coldplug), or its bootloader (0e8d:0003), shows up or leaves it; it stays armed. Uevent keys
+# only (ENV), not sysfs: the event may be handled after the device is already gone.
+ACTION=="add|remove", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ENV{PRODUCT}=="10f5/224c/*|e8d/3/*", RUN+="/usr/local/lib/tb-stealth600/usbfix arm $env{BUSNUM}"
 ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", ATTR{authorized}=="0", RUN+="/usr/local/lib/tb-stealth600/usbfix iface %p"
