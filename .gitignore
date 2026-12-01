@@ -4,3 +4,7 @@ __pycache__/
 re/mosit-cs/
 # Turtle Beach product shots: downloaded at install time by tb600_views.py
 assets/views/
+# Swarm II firmware and Airoha DLL: proprietary, local reference only
+re/swarm/
+# /jefe work folders: local paths and planning notes, not part of the app
+fichas/

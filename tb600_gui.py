@@ -15,11 +15,13 @@ gi.require_version("Graphene", "1.0")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gsk, Gtk
 from tb600 import (EQ_LIMIT, GAME_EQ_PRESETS, MIC_EQ_PRESETS, SETTINGS, Headset)
 import tb600d
+import tb600_fw
 
 APP_ID = "dev.jucabego.TBStealth600"
 HERE = os.path.dirname(os.path.realpath(__file__))
-PROFILES = os.path.expanduser("~/.config/tb600/profiles")
-BACKUPS = os.path.expanduser("~/.config/tb600/backups")  # tbctl backup/restore format
+NO_DEVICE = os.environ.get("TB600_NO_DEVICE") == "1"
+PROFILES = os.environ.get("TB600_PROFILES") or os.path.expanduser("~/.config/tb600/profiles")
+BACKUPS = os.environ.get("TB600_BACKUPS") or os.path.expanduser("~/.config/tb600/backups")  # tbctl backup/restore format
 # shortcut: band centre frequencies are the usual 10-band ISO set; Swarm's own labels are images
 BAND_HZ = ["32", "64", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]
 REFRESH_MS = 300  # tb600d pushes headset changes into state.json within ~0.1 s
@@ -98,6 +100,8 @@ class Worker(threading.Thread):
         while True:
             fn, done = self.q.get()
             try:
+                if NO_DEVICE:
+                    raise RuntimeError("sin dispositivo (TB600_NO_DEVICE=1)")
                 self.h = self.h or Headset()
                 res = fn(self.h)
                 if done:
@@ -110,6 +114,37 @@ class Worker(threading.Thread):
 
     def do(self, fn, done=None):
         self.q.put((fn, done))
+
+
+def fw_text(fw_update):
+    if fw_update and fw_update.get("busy"):
+        return "Buscando…"
+    if fw_update is None:
+        return "Sin comprobar"
+    st = fw_update.get("status")
+    if st == "no_source":
+        if fw_update.get("error"):
+            return f"No se pudo leer el firmware de Swarm II: {fw_update['error']}"
+        return "No se encontró Swarm II: usa Elegir carpeta…"
+    tx, hs = fw_update.get("transmitter") or {}, fw_update.get("headset") or {}
+    if st == "update":
+        parts = [f"{n} {d.get('available')}" for n, d in (("transmisor", tx), ("headset", hs)) if d.get("status") == "update"]
+        return "Actualización disponible: " + ", ".join(parts)
+    if st == "newer_installed":
+        return "La instalada es más nueva que la de Swarm II"
+    ver = tx.get("available") or hs.get("available")
+    if st == "current":
+        return f"Al día ({ver})"
+    return f"Disponible {ver} · versión instalada desconocida"
+
+
+def fw_from_state(info, own):
+    d = info.get("fw_update")
+    if d and not (own and own.get("checked", 0) > d.get("checked", 0)):
+        return d, False
+    if own:
+        return own, False
+    return None, True
 
 
 def save_config(cfg):
@@ -768,6 +803,15 @@ class Window(Adw.ApplicationWindow):
 
     def maintenance_list(self):
         b = Gtk.ListBox(css_classes=["tb-list"], selection_mode=Gtk.SelectionMode.NONE)
+        self.fw_row = Adw.ActionRow(title="FIRMWARE", subtitle=fw_text(getattr(self, "_fw_own", None)))
+        self.fw_btns = []
+        for icon, tip, fn in (("folder-open-symbolic", "Elegir carpeta…", self.fw_pick),
+                              ("view-refresh-symbolic", "Buscar actualización", self.fw_search)):
+            btn = Gtk.Button(icon_name=icon, tooltip_text=tip, valign=Gtk.Align.CENTER, css_classes=["flat"])
+            btn.connect("clicked", lambda _b, fn=fn: fn())
+            self.fw_row.add_suffix(btn)
+            self.fw_btns.append(btn)
+        b.append(self.fw_row)
         for title, sub, label, css, fn in (
                 ("REINICIAR HEADSET", None, "Reiniciar", "tb-outline", lambda: self.confirm_device(
                     "¿Reiniciar el headset?", "El audio se cortará unos segundos.", "Reiniciar", None, lambda h: h.reboot("headset"))),
@@ -783,6 +827,61 @@ class Window(Adw.ApplicationWindow):
             r.add_suffix(btn)
             b.append(r)
         return b
+
+    def fw_search(self):
+        if getattr(self, "_fw_busy", False):
+            return
+        self._fw_busy, self._fw_t = True, time.time()
+        self.fw_row.set_subtitle("Buscando…")
+        for x in self.fw_btns:
+            x.set_sensitive(False)
+        i = (getattr(self, "_last_st", None) or {}).get("info") or {}
+        installed = {"transmitter": i.get("transmitter_fw"), "headset": i.get("headset_fw")}
+        fdir = self.cfg.get("firmware_dir")
+
+        def work():
+            try:
+                res = tb600_fw.check(installed, tb600_fw.find_sources(fdir))
+                txt = fw_text(res)
+            except Exception as e:
+                res, txt = None, f"No se pudo leer el firmware de Swarm II: {e}"
+            GLib.idle_add(self.fw_done, res, txt)
+        threading.Thread(target=work, daemon=True).start()
+
+    def fw_refresh(self, info):
+        if getattr(self, "_fw_busy", False):
+            return
+        f, need = fw_from_state(info, getattr(self, "_fw_own", None))
+        self.fw_row.set_subtitle(fw_text(f))
+        if need and time.time() - getattr(self, "_fw_t", 0) > 30:
+            self.fw_search()
+
+    def fw_done(self, res, txt):
+        self._fw_busy = False
+        self._fw_own = res
+        self.fw_row.set_subtitle(txt)
+        self.fw_row.set_tooltip_text("\n".join(x for x in ((res or {}).get("source"), (res or {}).get("error")) if x) or None)
+        for x in self.fw_btns:
+            x.set_sensitive(True)
+
+    def fw_pick(self):
+        def cb(d, res):
+            try:
+                f = d.select_folder_finish(res)
+            except GLib.Error:
+                return
+            self.fw_set_dir(f.get_path())
+        d = Gtk.FileDialog(title="Carpeta de Swarm II")
+        d.select_folder(self, None, cb)
+
+    def fw_set_dir(self, path):
+        path = tb600_fw.normalize_source(path)
+        if path is None:
+            self.toasts.add_toast(Adw.Toast(title="Esa carpeta no tiene Firmware/STEALTH_600"))
+            return
+        self.cfg["firmware_dir"] = path
+        save_config(self.cfg)
+        self.fw_search()
 
     def confirm_device(self, heading, body, action, appearance, job):
         d = Adw.AlertDialog(heading=heading, body=body, default_response="cancel", close_response="cancel")
@@ -861,6 +960,7 @@ class Window(Adw.ApplicationWindow):
 
     def refresh(self):
         # tb600d already follows the headset: reuse its state instead of competing for the device
+        d = {}
         try:
             raw = open(tb600d.STATE).read()
             d = json.loads(raw)
@@ -874,6 +974,7 @@ class Window(Adw.ApplicationWindow):
                 return True
         except (OSError, ValueError, KeyError):
             pass
+        self.fw_refresh(d if isinstance(d, dict) else {})  # no live state: still show/lookup firmware
         if not self.in_flight and time.time() - getattr(self, "_direct_t", 0) > 3:  # no daemon: poll gently
             self._direct_t = time.time()
             try:  # stale state but the service is up: it is (re)starting, its state.json is seconds away
@@ -897,6 +998,7 @@ class Window(Adw.ApplicationWindow):
         return self._info
 
     def apply_state(self, st):
+        self._last_st = st
         self.in_flight = False
         self.banner.set_revealed(False)
         self.set_wings_sensitive(True)
@@ -953,6 +1055,7 @@ class Window(Adw.ApplicationWindow):
         self.info_rows["source"].set_subtitle({1: "PC (2.4 GHz)", 0: "Bluetooth"}.get(snap.get("source_pc"), "?"))
         self.info_rows["daemon"].set_subtitle("activo" if st.get("daemon") else
                                               "parado: sin mezcla, SHH ni chat boost (systemctl --user enable --now tb600d)")
+        self.fw_refresh(i)
 
     def show_error(self, msg):
         self.in_flight = False

@@ -1,0 +1,90 @@
+{
+ "connected": true,
+ "time": 0,
+ "transmitter_fw": "6.163.1646.0",
+ "headset_fw": "6.163.1646.0",
+ "battery": 78,
+ "charging": false,
+ "headset_link": true,
+ "settings": {
+  "mic_mute": true,
+  "mic_sensitivity": 100,
+  "mic_monitor": 0,
+  "noise_gate": true,
+  "noise_gate_level": 46,
+  "chat_mix": 50,
+  "chat_boost": false,
+  "shh": false,
+  "shh_preset": 0,
+  "shh_level": 50,
+  "prompts": 20,
+  "auto_shutoff": 3,
+  "led_brightness": 100,
+  "button": 0,
+  "button_xbox": 0,
+  "wheel": 1,
+  "wheel_xbox": 2,
+  "game_eq_preset": 4,
+  "mic_eq_preset": 3,
+  "headset_name": "Stealth 600",
+  "source_pc": 1,
+  "battery": 78,
+  "charging": 0
+ },
+ "eq": {
+  "game": {
+   "preset": 4,
+   "name": "Vocal Boost",
+   "bands": [
+    0,
+    0,
+    20,
+    35,
+    35,
+    35,
+    20,
+    0,
+    0,
+    0
+   ]
+  },
+  "mic": {
+   "preset": 3,
+   "name": "Clarity",
+   "bands": [
+    -30,
+    -30,
+    -20,
+    0,
+    0,
+    0,
+    30,
+    40,
+    40,
+    0
+   ]
+  }
+ },
+ "custom": {
+  "game": [
+   {
+    "index": 16,
+    "name": "Custom 1",
+    "bands": [
+     10,
+     10,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ]
+   }
+  ],
+  "mic": []
+ },
+ "surround": false
+}

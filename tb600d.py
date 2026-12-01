@@ -7,15 +7,16 @@
 - writes ~/.cache/tb600/state.json for the GUI and the Noctalia battery widget
 Local-only options (no headset key) live in ~/.config/tb600/config.json.
 """
-import json, os, signal, subprocess, sys, time, zlib
+import json, os, signal, subprocess, sys, threading, time, zlib
 os.environ.setdefault("TB600_TRACE_LINK", "1")  # log raw 0x2CB1 link indications to the journal
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import tb600_dsp as dsp
+import tb600_fw as fw
 from tb600 import UPDATES, Headset, TBError, derive
 
-CONFIG = os.path.expanduser("~/.config/tb600/config.json")
-STATE = os.path.join(dsp.CACHE, "state.json")
-DEFAULTS = {"surround": False, "surround_preset": "game", "route_default": True, "battery_alerts": True}
+CONFIG = os.environ.get("TB600_CONFIG") or os.path.expanduser("~/.config/tb600/config.json")
+STATE = os.environ.get("TB600_STATE") or os.path.join(dsp.CACHE, "state.json")
+DEFAULTS = {"surround": False, "surround_preset": "game", "route_default": True, "battery_alerts": True, "firmware_dir": None}
 BATTERY_ALERTS = (15, 5)  # % thresholds, each notified once until the battery is back above the first
 LISTEN = 0.15  # s per push-listening slice (the hidraw lock is released between slices)
 INFO_EVERY = 600  # s between firmware RACE queries (battery/charging come as GSI pushes)
@@ -23,6 +24,37 @@ RESUBSCRIBE_AFTER_LINK = 1.5  # s: subscriptions live in the headset and die whe
 OBSERVE_EVERY = 1800  # s between full re-reads + Observe re-registration (safety net; link-up re-reads anyway)
 YIELD = 0.03  # s without the hidraw lock between listen slices, so the GUI/CLI get their turn quickly
 SKIP = ("Dbg", "Inf", "BT")  # BT holds live link stats that change every few seconds
+
+
+FW_POLL = 30  # s between stat() polls of the Swarm II folders
+FW_HUNG = 60  # s a check may run before it counts as hung (stale FUSE/NFS mount)
+_fw = {"key": None, "light": None, "poll": 0.0, "result": None, "thread": None, "started": 0.0}
+
+
+def _fw_job(installed, light, folder, now):
+    # runs off the main loop: listing NTFS/FUSE/NFS can block for ever
+    sources = fw.find_sources(folder)
+    key = (light, tuple(sources), fw.signature(sources))
+    if key != _fw["key"]:
+        _fw.update(key=key, light=light, result=fw.check(installed, sources, now))
+
+
+def publish_fw(st, info, cfg, now=None):
+    """Put the last firmware check in st; a worker thread re-reads Swarm II on start/change/poll."""
+    now = now or time.time()
+    installed = {"transmitter": info.get("transmitter_fw"), "headset": info.get("headset_fw")}
+    light = (installed["transmitter"], installed["headset"], cfg.get("firmware_dir"))
+    t = _fw.get("thread")
+    busy = t is not None and t.is_alive()
+    if not busy and (_fw["result"] is None or light != _fw["light"] or now - _fw["poll"] >= FW_POLL):
+        _fw.update(poll=now, started=now)
+        _fw["thread"] = t = threading.Thread(
+            target=_fw_job, args=(installed, light, cfg.get("firmware_dir"), now), daemon=True)
+        t.start()
+    res = _fw["result"]
+    if busy and res is not None and now - _fw["started"] > FW_HUNG:
+        res = {**res, "error": "Swarm II no responde"}
+    st["fw_update"] = res
 
 
 def load_config():
@@ -332,6 +364,7 @@ def main():
             print(f"{e.cmd[0]} timed out: PipeWire not answering, audio checks paused 10 s", flush=True)
             sink_t = time.time() + 10
         if due:
+            publish_fw(st, info, cfg)
             write_state(st)
             last_write = time.time()
         # after the state write, so a slow PipeWire never delays what the GUI shows
