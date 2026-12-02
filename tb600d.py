@@ -130,7 +130,9 @@ def fade(sink, up):
 def sink_volume(name):
     out = pactl("get-sink-volume", name)
     pct = [w for w in out.split() if w.endswith("%")]
-    return pct[0] if pct else "100%"
+    # None when pactl printed no volume (the sink vanished between listing and reading, e.g. a DSP restart):
+    # a made-up "100%" got saved as the user's volume and came back at full loudness on the next start
+    return pct[0] if pct else None
 
 
 VOLUMES = os.path.join(dsp.CACHE, "volumes.json")
@@ -249,8 +251,10 @@ def main():
                 names, sink_t = sinks(), time.time()
                 sink = headset_sink(names)
                 if "tb600_game" in names and "tb600_chat" in names:
-                    save_volumes({s: sink_volume(s) for s in ("tb600_game", "tb600_chat")})
-                    if sink and sink_volume(sink) != "100%":
+                    vols = {s: sink_volume(s) for s in ("tb600_game", "tb600_chat")}
+                    if None not in vols.values():
+                        save_volumes(vols)
+                    if sink and sink_volume(sink) not in ("100%", None):
                         # the user's volume lives on the virtual sinks; anything below 100% here (an audio-stack
                         # restart, WirePlumber restoring an old value) would silently attenuate everything twice
                         pactl("set-sink-volume", sink, "100%")
@@ -297,7 +301,7 @@ def main():
                 hw_vol = hw_vol or sink_volume(sink)
                 saved = load_volumes()  # user volumes survive DSP/daemon restarts; first run inherits the headset's
                 for s in ("tb600_game", "tb600_chat"):
-                    pactl("set-sink-volume", s, saved.get(s, hw_vol))
+                    pactl("set-sink-volume", s, saved.get(s, hw_vol or "50%"))
                 pactl("set-sink-volume", sink, "100%")
                 init_vol = False
             if h is None:
