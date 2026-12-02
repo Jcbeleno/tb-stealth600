@@ -149,7 +149,7 @@ def fw_from_state(info, own):
 
 def save_config(cfg):
     os.makedirs(os.path.dirname(tb600d.CONFIG), exist_ok=True)
-    json.dump(cfg, open(tb600d.CONFIG, "w"), indent=1)
+    tb600d.write_json(tb600d.CONFIG, cfg, indent=1)
 
 
 class HeadsetStage(Gtk.Widget):
@@ -964,7 +964,7 @@ class Window(Adw.ApplicationWindow):
         try:
             raw = open(tb600d.STATE).read()
             d = json.loads(raw)
-            if d.get("connected") and "eq" in d and time.time() - d["time"] < 5:
+            if d.get("connected") and "eq" in d and time.time() - d["time"] < 10:
                 sig = raw.replace(f'"time": {d["time"]}', "")  # only redraw when something changed
                 if sig == getattr(self, "_last_sig", None):
                     return True
@@ -1078,7 +1078,7 @@ class Window(Adw.ApplicationWindow):
 
         def done(p):
             os.makedirs(PROFILES, exist_ok=True)
-            json.dump(p, open(os.path.join(PROFILES, name + ".json"), "w"), indent=1)
+            tb600d.write_json(os.path.join(PROFILES, name + ".json"), p, indent=1)
             self.toasts.add_toast(Adw.Toast(title=f"Perfil «{name}» guardado"))
             self.list_profiles()
         self.worker.do(job, done)

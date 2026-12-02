@@ -143,6 +143,8 @@ def test_ca5_main_loop_publishes():
         node = parent[node]
         if isinstance(node, (ast.If, ast.IfExp)):
             conds.append(ast.unparse(node.test))
+        if isinstance(node, ast.Try) and not node.handlers:
+            continue  # try/finally only (main's cleanup): nothing is caught, so nothing can skip the call
         assert not isinstance(node, (ast.Try, ast.With, ast.For, ast.FunctionDef, ast.Lambda)) or node is tree.body[0], \
             f"publish_fw must not be inside {type(node).__name__}"
     assert conds == ["due"], f"publish_fw must depend only on `if due:`, found conditions {conds}"
