@@ -177,9 +177,14 @@ def set_controls(name, params):
         return False
     flat = " ".join(f'"{k}" {float(v)}' for k, v in params.items())
     try:
-        subprocess.run(["pw-cli", "set-param", str(nid), "Props", f"{{ params = [ {flat} ] }}"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=PW_TIMEOUT)
+        r = subprocess.run(["pw-cli", "set-param", str(nid), "Props", f"{{ params = [ {flat} ] }}"],
+                           capture_output=True, text=True, timeout=PW_TIMEOUT)
     except subprocess.TimeoutExpired:
+        return False
+    # pw-cli exits 0 even on "unknown global": a cached id gone stale (node recreated after a PipeWire restart)
+    # was taken as applied, and SHH/chat-mix changes were silently dropped until the daemon restarted
+    if "Error" in r.stdout + r.stderr:
+        _ids.pop(name, None)
         return False
     return True
 
