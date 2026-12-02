@@ -15,6 +15,8 @@ import errno, fcntl, glob, json, os, random, struct, sys, time
 VID, PID = 0x10F5, 0x224C
 RACE_COAP = 0x9902
 REPORT_LEN = 61
+POLL = 0.02  # s between GET_REPORT polls while a response is awaited
+IDLE_POLL = 0.1  # s between polls while only listening for pushes (Swarm sleeps 100-200 ms); queued reports drain at once
 UPDATES = os.path.expanduser("~/.cache/tb600/updates.jsonl")
 
 
@@ -73,7 +75,7 @@ class Dev:
             except OSError as e:  # transmitter re-enumerated (mode switch, reboot, replug): this node is dead
                 raise TBError(f"transmitter gone ({e.strerror})")
 
-    def _read(self, timeout):
+    def _read(self, timeout, poll=POLL):
         # Swarm polls with HidD_GetInputReport (control GET_REPORT), not interrupt IN -> HIDIOCGINPUT
         end = time.time() + timeout
         while True:
@@ -89,7 +91,7 @@ class Dev:
                 break
             if time.time() >= end:
                 return None
-            time.sleep(0.02)
+            time.sleep(min(poll, max(0.0, end - time.time())))
         rep = bytes(buf)
         n = rep[1]
         data = rep[3:3 + n]
@@ -97,7 +99,7 @@ class Dev:
             print("<<", rep[:3 + n].hex(" "), file=sys.stderr)
         return data
 
-    def packets(self, timeout):
+    def packets(self, timeout, poll=POLL):
         """Yield RACE packets; one input report may hold several, one packet may span reports."""
         end = time.time() + timeout
         while True:
@@ -119,7 +121,7 @@ class Dev:
                 if not self.buf or left < -0.5:
                     return
                 left = 0.05
-            d = self._read(left)
+            d = self._read(left, poll)
             if d is None:
                 if time.time() >= end and self.buf:
                     continue
@@ -174,7 +176,7 @@ class Dev:
     def updates(self, timeout):
         """Pushes received within timeout (caller owns them, nothing is spilled)."""
         out = []
-        for p in self.packets(timeout):
+        for p in self.packets(timeout, IDLE_POLL):
             n = self._notification(p)
             link = self._link(p)
             if link is not None:
