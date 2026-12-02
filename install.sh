@@ -24,8 +24,8 @@ if [ "${1:-}" = "--uninstall" ]; then
   systemctl --user daemon-reload
   [ -f "$RULE" ] && sudo_ rm -f "$RULE" && sudo_ udevadm control --reload
   if [ -f "$USBFIX" ]; then  # buses stay armed (interfaces held back) until disarmed
-    for f in /sys/bus/usb/devices/usb*/interface_authorized_default; do
-      b=${f%/*}; sudo_ "$USBFIX" disarm "$(cat "$b/busnum")"
+    for f in /run/tb600-usbfix.armed-*; do  # only the buses it armed; leave other policies alone
+      [ -e "$f" ] && sudo_ "$USBFIX" disarm "${f##*-}"
     done
     sudo_ rm -rf "$(dirname "$USBFIX")"
   fi
@@ -90,6 +90,8 @@ if ! cmp -s "$APP/70-tb-stealth600.rules" "$RULE" 2>/dev/null || ! cmp -s "$APP/
   sudo_ install -m644 "$APP/70-tb-stealth600.rules" "$RULE"
   sudo_ udevadm control --reload
   sudo_ udevadm trigger --subsystem-match=hidraw --action=change
+  # re-arm the transmitter's bus now so usbfix records it as its own (/run/tb600-usbfix.armed-<bus>)
+  sudo_ udevadm trigger --subsystem-match=usb --attr-match=idVendor=10f5 --attr-match=idProduct=224c --action=add
 fi
 
 # --- product photos (Turtle Beach's, not in the repo): fetched from their store once ---

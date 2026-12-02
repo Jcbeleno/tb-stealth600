@@ -13,6 +13,7 @@
 set -u
 S=/sys/bus/usb
 LOG=/run/tb600-usbfix.log
+ARMED=/run/tb600-usbfix.armed-  # + bus number: buses this script holds back; others are never touched
 
 log() { echo "$(date +%s.%N) $*" >> $LOG; }
 
@@ -22,6 +23,7 @@ bind_dev() {  # authorize all held-back interfaces of a device first, so drivers
 }
 
 disarm() {
+  rm -f $ARMED$1
   echo 1 > $S/devices/usb$1/interface_authorized_default
   for d in $S/devices/$1-*; do
     case ${d##*/} in *:*) ;; *) bind_dev "$d" ;; esac
@@ -68,20 +70,20 @@ EOF
 case $1 in
 arm)
   bus=$(expr "$2" + 0)  # BUSNUM is zero-padded ("001")
+  touch $ARMED$bus
   echo 0 > $S/devices/usb$bus/interface_authorized_default ;;
 disarm)
-  disarm "$2" ;;
+  disarm "$(expr "$2" + 0)" ;;
 iface)
   i=/sys$2; d=${i%/*}
+  # held back by someone else (an admin's interface_authorized_default=0 policy): not ours to authorize
+  [ -e "$ARMED$(cat "$d/busnum")" ] || exit 0
   if [ "$(cat "$d/idVendor"):$(cat "$d/idProduct")" = 10f5:224c ] && [ "$(cat "$d/speed")" = 480 ]; then
     if [ "${i##*.}" = 3 ]; then
       echo 1 > "$i/authorized" && echo "${i##*/}" > $S/drivers_probe
       log "high-speed ${d##*/}: HID up"
       for n in 1 2; do echo 1 > "$d/${d##*/}:1.$n/authorized"; done  # streaming: no driver matches them alone
-      if [ -e /run/tb600-usbfix.legacy ]; then  # A/B test: let snd-usb-audio trigger it, as before
-        log "legacy: binding audio"
-        bind_dev "$d"
-      elif out=$(trigger "$d" 2>&1); then
+      if out=$(trigger "$d" 2>&1); then
         log "reboot triggered: $out"
       else
         log "trigger failed ($out): binding audio"
