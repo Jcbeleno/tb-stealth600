@@ -18,7 +18,7 @@
 """
 import argparse, json, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from tb600 import (AUTO_SHUTOFF, SETTINGS, Headset, TBError)
+from tb600 import (SETTINGS, Headset, TBError)
 
 
 def fmt(name, v):

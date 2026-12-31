@@ -1,4 +1,4 @@
-import re,sys,collections
+import re,sys
 S=sys.argv[1]
 m={l.split()[0]:l.split()[1] for l in open(S+'/resmap.txt')}
 fn=None;body=[]

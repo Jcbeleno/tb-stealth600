@@ -6,7 +6,7 @@ Two sinks feed the headset (start_sinks), and the game DSP runs behind TB Game i
 Game/chat mix scales the two chains like the wheel does on Windows.
 Shortcut: SHH/chat-boost/3D curves approximate Waves by ear; Waves' real filters are not in the binaries.
 """
-import json, math, os, subprocess
+import json, os, subprocess
 
 # Same names Windows shows for the two endpoints (Waves driver): game audio and the virtual chat device
 GAME_NAME = "Stealth 600 PC Gen 3"
@@ -219,7 +219,6 @@ def apply(st):
     game, chat = mix_gains(st.get("chat_mix", 50))
     lvl = 9.0 * st.get("shh_level", 50) / 100 if st.get("shh") else 0.0
     (lf, lk), (p1, q1, k1), (p2, q2, k2) = SHH_PRESETS.get(st.get("shh_preset") or 0, SHH_PRESETS[0])
-    preset = st.get("surround_preset") if st.get("surround_preset") in SURROUND_PRESETS else "game"
     on = bool(st.get("surround"))
     comp_low, comp_f, comp_peak, comp_q = SURROUND_COMP
     g = {}  # speaker angles are baked into the convolvers (start(preset)); tb600d restarts on preset or 3D change
