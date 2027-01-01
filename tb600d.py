@@ -7,7 +7,7 @@
 - writes ~/.cache/tb600/state.json for the GUI and the Noctalia battery widget
 Local-only options (no headset key) live in ~/.config/tb600/config.json.
 """
-import fcntl, json, os, signal, subprocess, sys, threading, time, zlib
+import fcntl, json, os, re, signal, subprocess, sys, threading, time, zlib
 os.environ.setdefault("TB600_TRACE_LINK", "1")  # log raw 0x2CB1 link indications to the journal
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import tb600_dsp as dsp
@@ -68,6 +68,25 @@ def load_config():
 PW_RESTART_AFTER = 30  # s of pactl timeouts in a row before restarting the PipeWire stack
 PW_RESTART_GAP = 120  # s; at most one restart per window, in case restarting does not help
 pw_stall, pw_restart_t = 0, 0
+# Sunshine (Moonlight host) adds sink-sunshine-* and makes it the default while it streams: leave the default
+# alone then, and never restart PipeWire under it (that kills the stream's audio and hangs Sunshine on disconnect)
+sunshine_live = False
+# one log per Sunshine instance: ~/.config/sunshine streams DP-2, ~/.config/sunshine-dp1 streams DP-1
+SUNSHINE_LOGS = [os.path.expanduser(p) for p in ("~/.config/sunshine/sunshine.log", "~/.config/sunshine-dp1/sunshine.log")]
+
+
+def sunshine_streaming():
+    """A Moonlight client is connected (last CLIENT line in Sunshine's log). Read from the log, not pactl:
+    PipeWire stops answering new clients right as Sunshine sets up its sink, so pactl can't tell."""
+    for log in SUNSHINE_LOGS:
+        try:
+            with open(log, errors="replace") as f:
+                hits = re.findall(r"CLIENT (DIS)?CONNECTED", f.read())
+        except OSError:
+            continue
+        if hits and hits[-1] == "":
+            return True
+    return False
 
 
 def pactl(*args):
@@ -79,7 +98,7 @@ def pactl(*args):
     except subprocess.TimeoutExpired:
         now = time.time()
         pw_stall = pw_stall or now
-        if now - pw_stall > PW_RESTART_AFTER and now - pw_restart_t > PW_RESTART_GAP:
+        if not (sunshine_live or sunshine_streaming()) and now - pw_stall > PW_RESTART_AFTER and now - pw_restart_t > PW_RESTART_GAP:
             print(f"PipeWire stuck {now - pw_stall:.0f} s: restarting it", flush=True)
             pw_restart_t, pw_stall = now, 0
             subprocess.Popen(["systemctl", "--user", "restart", "pipewire", "pipewire-pulse", "wireplumber"],
@@ -95,6 +114,8 @@ def sinks():
         listed = json.loads(pactl("-f", "json", "list", "sinks") or "[]")
     except ValueError:
         return {}
+    global sunshine_live
+    sunshine_live = any(s["name"].startswith("sink-sunshine") for s in listed)
     return {s["name"]: next(iter(s.get("volume", {}).values()), {}).get("value_percent") for s in listed}
 
 
@@ -285,11 +306,11 @@ def main():
                                 p.terminate()
                                 p.wait(timeout=5)
                         proc, base = None, None
-                    if cfg["route_default"] and sink and (current := default_sink()) != "tb600_game":
+                    if cfg["route_default"] and sink and not sunshine_live and (current := default_sink()) != "tb600_game":
                         prev_default = prev_default or current
                         pactl("set-default-sink", "tb600_game")
                     if rehome_due and sink and "tb600_game" in names:
-                        if cfg["route_default"]:
+                        if cfg["route_default"] and not sunshine_live:
                             rehome(sink)
                         rehome_due = False
                 if not sink:
