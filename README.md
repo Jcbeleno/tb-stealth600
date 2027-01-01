@@ -37,6 +37,46 @@ Firmware: the GUI shows whether the Swarm II install has newer transmitter/heads
 QuickSwitch: the transmitter LED turns green on PC (2.4 GHz) and blue on Bluetooth. The firmware does this on its own
 (only `GSI.290` changes, 1 = PC / 0 = Bluetooth; no host command, independent of `Swm.500`).
 
+## Commands
+
+Settings and headset (`tbctl --help` lists everything; add `--json` before the command for machine-readable output from
+`info`, `show`, `get`, `eq` and `dump`):
+
+| Command | What it does |
+|---|---|
+| `tb600-gui` | Open the app |
+| `tbctl info` | Transmitter and headset firmware, battery |
+| `tbctl show` | All settings with their names and values |
+| `tbctl get noise_gate` | Read one setting |
+| `tbctl set chat_mix 70` | Change one setting |
+| `tbctl toggle mic_mute` | Flip an on/off setting and notify (for hotkeys) |
+| `tbctl eq game` / `tbctl eq mic` | Show the EQ; add 10 values in tenths of dB (-90 to 90) to write it |
+| `tbctl preset game list` | List EQ presets; also `save NAME`, `use NAME`, `delete NAME` (`game` or `mic`) |
+| `tbctl tones` | Play a test tone per EQ band |
+| `tbctl watch` | Print changes made on the headset (Ctrl+C to stop) |
+| `tbctl backup FILE` / `tbctl restore FILE` | Save or restore all settings and custom presets |
+| `tbctl reboot headset` / `tbctl reboot transmitter` | Reboot one of the two devices |
+| `tbctl factory-reset --yes` | **Erase** all headset settings and custom presets |
+
+Service:
+
+| Command | What it does |
+|---|---|
+| `systemctl --user status tb600d` | Is it running? |
+| `systemctl --user restart tb600d` | Restart it (audio cuts out for a few seconds) |
+| `systemctl --user stop tb600d` / `start tb600d` | Stop or start it |
+| `journalctl --user -u tb600d -f` | Follow its log |
+| `cat ~/.cache/tb600/state.json` | Last state it published, including the error if there is one |
+
+### The app stays on "Conectando…"
+
+Audio can keep working while the app cannot read the headset. Run `tbctl info`:
+
+- It prints firmware and battery: the device answers. Restart the service and reopen the app.
+- It prints `transmitter None`: the transmitter itself is not answering (seen after rebooting the PC). `tb600d` reboots
+  it once on its own; to do it by hand, run `tbctl reboot transmitter` (audio cuts out for a few seconds). If that does
+  not help, unplug the transmitter and plug it back in.
+
 ## Disclaimer
 
 Unofficial project, not affiliated with or endorsed by Turtle Beach Corporation. "Turtle Beach", "Stealth", "Swarm"

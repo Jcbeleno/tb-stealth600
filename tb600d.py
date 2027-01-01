@@ -258,6 +258,20 @@ def smooth_battery(shown, raw, charging):
     return min(shown, raw) if raw < shown + 3 else raw
 
 
+def revive(h):
+    """After a warm reboot of the PC the transmitter can keep playing audio while it answers no command at all (every
+    input report comes back empty). Restarting tb600d does not help; rebooting the transmitter does, and that command
+    still gets through. True if it was sent. The firmware query goes to the transmitter itself, not to the headset."""
+    try:
+        if any(h.dev.race(0x1C07, b"\x00", 0, want=(0x5D,)) for _ in range(2)):
+            return False
+        print("transmitter not answering: rebooting it", flush=True)
+        h.reboot("transmitter")
+        return True
+    except TBError:  # it left the bus meanwhile: nothing to revive
+        return False
+
+
 def token(group):
     return zlib.crc32(group.encode()).to_bytes(4, "big")  # stable per group: re-observing replaces
 
@@ -271,6 +285,7 @@ def main():
     dsp_preset = None
     init_vol, apply_t, muted, rehome_due = False, 0, 0, False
     eq_check = {}
+    revived = False  # one transmitter reboot per silence: if that does not bring it back, more would only cut the audio
     running = True
     notified = set()
 
@@ -360,7 +375,7 @@ def main():
                         if k in groups.get(RAM_KEYS[k], {}) and groups[RAM_KEYS[k]][k] != v:
                             h.write_raw(k, v)
                             groups[RAM_KEYS[k]][k] = v
-                    obs_t, changed = time.time(), True
+                    obs_t, changed, revived = time.time(), True, False
                 if time.time() - info_t > INFO_EVERY:
                     info, info_t, changed = h.info(), time.time(), True
                 pushes = h.updates(LISTEN) + spooled(h.dev.fd)
@@ -401,6 +416,7 @@ def main():
             except TBError as e:
                 st["error"] = str(e)
                 if h:
+                    revived = revived or revive(h)
                     h.close()
                 h, info_t, sink_t, due = None, 0, 0, True
                 time.sleep(1)
